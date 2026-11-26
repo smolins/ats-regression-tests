@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Variable-mesh (non-uniform) column meshes for the 13_ecosim inputs.
+
+The layers follow make_standalone_match.py: a thin top layer that grows
+geometrically with depth, at most 19 layers so that standalone EcoSIM can use
+the same column (NL+1 <= JZ = 20, Hour1Mod.F90:370).
+
+As a script, writes a mesh and/or converts ATS inputs that use a generated
+uniform column ("generate mesh") into copies that read the variable mesh:
+
+  python variable_mesh.py --mesh data/column_variable_mesh_10m.exo
+  python variable_mesh.py --mesh data/column_variable_mesh_10m.exo \\
+      ecosim_freeze_thaw.xml ecosim_freeze_thaw_variable_mesh.xml
+
+Only the mesh block and the regions that depend on the column depth change:
+"subsurface domain" becomes "region: all", the "surface" plane moves to the
+top of the column, and "top_cell_obs" becomes the top cell. Initial
+conditions are left alone (hydrostatic head is relative to the surface).
+Needs ATS_SRC_DIR (tools/meshing/meshing_ats) to write a mesh.
+"""
+
+import argparse
+import os
+import sys
+import xml.etree.ElementTree as ET
+
+import numpy as np
+
+NLAYERS = 19          # standalone EcoSIM: NL+1 must be <= JZ = 20 (Hour1Mod.F90:370)
+DEPTH = 10.0          # m, as the course and freeze-thaw columns
+DZ_TOP = 0.05         # m, thickness of the top layer
+
+
+def layer_thicknesses(depth=DEPTH, nlayers=NLAYERS, dz_top=DZ_TOP):
+    """top-to-bottom thicknesses: dz_top * r**k, k = 0..nlayers-1, summing to depth"""
+    lo, hi = 1.0, 2.0
+    for _ in range(200):
+        r = 0.5 * (lo + hi)
+        total = dz_top * (r**nlayers - 1.0) / (r - 1.0)
+        lo, hi = (r, hi) if total < depth else (lo, r)
+    dz = dz_top * r**np.arange(nlayers)
+    return dz * depth / dz.sum()
+
+
+def write_mesh(dz, path):
+    """1 m x 1 m column, top at z = sum(dz), bottom at z = 0; dz ordered top to bottom"""
+    sys.path.append(os.path.join(os.environ["ATS_SRC_DIR"], "tools", "meshing", "meshing_ats"))
+    import meshing_ats
+    depth = float(np.sum(dz))
+    m2 = meshing_ats.Mesh2D.from_Transect(np.array([0.0, 1.0]), np.array([depth, depth]))
+    m3 = meshing_ats.Mesh3D.extruded_Mesh2D(m2, ["constant"] * len(dz), list(dz),
+                                            [1] * len(dz), [1001] * len(dz))
+    if os.path.exists(path):
+        os.remove(path)
+    m3.write_exodus(path)
+
+
+def read_xml(path):
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
+    return ET.parse(path, parser)
+
+
+def plist(node, *names):
+    for name in names:
+        found = [c for c in node if c.tag == "ParameterList" and c.get("name") == name]
+        if len(found) != 1:
+            raise KeyError(f"ParameterList {name!r} not found under {node.get('name')!r}")
+        node = found[0]
+    return node
+
+
+def param(node, name):
+    found = [c for c in node if c.tag == "Parameter" and c.get("name") == name]
+    if len(found) != 1:
+        raise KeyError(f"Parameter {name!r} not found under {node.get('name')!r}")
+    return found[0]
+
+
+def _vec(text):
+    return [float(x) for x in text.strip("{} ").split(",")]
+
+
+def apply_variable_mesh(root, dz, mesh_rel):
+    """switch an input from a generated column to the variable mesh file mesh_rel"""
+    depth = float(np.sum(dz))
+    dom = plist(root, "mesh", "domain")
+    for c in list(dom):
+        if c.get("name") in ("mesh type", "generate mesh parameters", "read mesh file parameters"):
+            dom.remove(c)
+    rm = ET.Element("ParameterList", name="read mesh file parameters", type="ParameterList")
+    ET.SubElement(rm, "Parameter", name="file", type="string", value=mesh_rel)
+    ET.SubElement(rm, "Parameter", name="format", type="string", value="Exodus II")
+    dom.insert(0, rm)
+    dom.insert(0, ET.Element("Parameter", name="mesh type", type="string", value="read mesh file"))
+
+    regions = plist(root, "regions")
+    sub = plist(regions, "subsurface domain")
+    for c in list(sub):
+        sub.remove(c)
+    ET.SubElement(sub, "ParameterList", name="region: all", type="ParameterList")
+    surf = param(plist(regions, "surface", "region: plane"), "point")
+    x, y, _ = _vec(surf.get("value"))
+    surf.set("value", "{%g, %g, %g}" % (x, y, depth))
+    top = plist(regions, "top_cell_obs", "region: box")
+    lo, hi = param(top, "low coordinate"), param(top, "high coordinate")
+    xl, yl, _ = _vec(lo.get("value"))
+    xh, yh, _ = _vec(hi.get("value"))
+    lo.set("value", "{%g, %g, %.6f}" % (xl, yl, depth - dz[0]))
+    hi.set("value", "{%g, %g, %.6f}" % (xh, yh, depth))
+    return root
+
+
+def write_xml(root, path, header=""):
+    ET.indent(root, space="  ")
+    with open(path, "w") as f:
+        f.write(header + ET.tostring(root, encoding="unicode") + "\n")
+
+
+def convert(src, dst, dz, mesh_rel):
+    tree = read_xml(src)
+    apply_variable_mesh(tree.getroot(), dz, mesh_rel)
+    header = (f"<!--\nVariable-mesh copy of {os.path.basename(src)}, generated by variable_mesh.py:\n"
+              f"{len(dz)} layers over {np.sum(dz):g} m, top layer {dz[0]:g} m ({mesh_rel}).\n"
+              f"Only the mesh and the depth-dependent regions differ from the original.\n-->\n\n")
+    write_xml(tree.getroot(), dst, header)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--mesh", required=True, help="mesh file to write (or reuse with --no-write)")
+    ap.add_argument("--mesh-rel", help="mesh path as written in the inputs [relative to the run directory, default ../<mesh>]")
+    ap.add_argument("--depth", type=float, default=DEPTH)
+    ap.add_argument("--nlayers", type=int, default=NLAYERS)
+    ap.add_argument("--dz-top", type=float, default=DZ_TOP)
+    ap.add_argument("--no-write", action="store_true", help="do not (re)write the mesh file")
+    ap.add_argument("pairs", nargs="*", help="input output [input output ...]")
+    a = ap.parse_args()
+    if len(a.pairs) % 2:
+        ap.error("inputs must come in pairs: input output")
+    dz = layer_thicknesses(a.depth, a.nlayers, a.dz_top)
+    print(f"{a.nlayers} layers over {a.depth:g} m, growth {dz[1] / dz[0]:.4f}, "
+          f"dz {dz[0]:.4f} .. {dz[-1]:.4f} m")
+    if not a.no_write:
+        write_mesh(dz, a.mesh)
+        print("wrote", a.mesh)
+    mesh_rel = a.mesh_rel or os.path.join("..", os.path.relpath(a.mesh))
+    for src, dst in zip(a.pairs[0::2], a.pairs[1::2]):
+        convert(src, dst, dz, mesh_rel)
+        print("wrote", dst)
+
+
+if __name__ == "__main__":
+    main()

@@ -5,7 +5,7 @@
 &ecosim
 case_name          = 'standalone_match'
 do_regression_test = .false.
-pft_file_in        = '../data/standalone_match/../ecosim_pftpar_20260303.nc'
+pft_file_in        = '../data/standalone_match/../ecosim_pftpar_20261021.nc'
 grid_file_in       = '../data/standalone_match/grid_match.nc'
 pft_mgmt_in        = '../data/standalone_match/pft_match.nc'
 clm_hour_file_in   = '../data/standalone_match/clim_match.nc'

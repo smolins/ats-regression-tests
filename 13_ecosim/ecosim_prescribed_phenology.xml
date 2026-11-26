@@ -168,7 +168,7 @@ EcoSIM prescribed-phenology plant water questions in the PR review are open.
     <ParameterList name="EcoSIM for ATS" type="ParameterList">
       <Parameter name="PK type" type="string" value="EcoSIM for ATS"/>
       <Parameter name="engine" type="string" value="EcoSIM"/>
-      <Parameter name="engine input file" type="string" value="../data/ecosim_pftpar_20260303.nc"/>
+      <Parameter name="engine input file" type="string" value="../data/ecosim_pftpar_20261021.nc"/>
       <Parameter name="primary variable key" type="string" value="hydraulic_conductivity"/>
       <Parameter name="heat capacity [MJ mol^-1 K^-1]" type="double" value="0.020"/>
       <Parameter name="initial time step" type="double" value="3600" />

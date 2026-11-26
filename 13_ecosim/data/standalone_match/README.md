@@ -21,8 +21,9 @@ characters (`f90src/Utils/ncdio_pio.F90`).
 |---|---|
 | plant code | prescribed phenology (`ldo_sp_mode`), same EcoSIM path as the coupling |
 | plant type | `gr3s32` (PFT table row 1, ATS vegetation type 1; standalone `pft_type` + Koppen 32) |
-| canopy | LAI 1.202910, SAI 0.321855 (standalone hard-coded values), height 17 m, root type 1, population 0.6 |
-| column | 19 layers over 25 m, 1 m2, top layer 0.050 m |
+| PFT table | `ecosim_pftpar_20261021.nc` (ATS "engine input file" and standalone `pft_file_in`) |
+| canopy | LAI 1.202910, SAI 0.321855 (standalone hard-coded values), live canopy height 0.8 m (`CANHT` in the PFT table), population 0.6 |
+| column | variable mesh `column_variable_mesh_10m.exo`: 19 layers over 10 m, 1 m2, top layer 0.050 m, growth 1.2226 |
 | porosity | 0.5: EcoSIM bulk density 1.3300 Mg m-3 with its particle density 2.66 (ATS rock density 2170 kg m-3 is not matched) |
 | retention | FC = 0.44312 at -0.033 MPa, WP = 0.15554 at -1.5 MPa, from the ATS van Genuchten curve (alpha 2e-05 Pa-1, n 1.58, sr 0.2) |
 | saturated conductivity | 4.9320 mm h-1 = k rho g / mu, k = 2e-13 m2, mu at 280 K (ATS viscosity_water) |
@@ -38,27 +39,27 @@ characters (`f90src/Utils/ncdio_pio.F90`).
 - **Bottom heat boundary:** ATS fixes 280 K; EcoSIM applies a geothermal heat flux. Both start at 6.85 C (EcoSIM: mean annual temperature `ATCAG`, no initial ice).
 - **Thermal properties:** EcoSIM derives them from texture (a fixed loam here); ATS uses the three-phase wet/dry model.
 - **Hard-coded in the coupled path:** FC/WP water contents 0.5/0.25, root-uptake conductivity 0.000571, canopy water potential -2 MPa and canopy temperature reset each hour.
-- **Wind measurement height:** never set in the coupled path (0); standalone gets 3 m.
+- **Wind measurement height:** coupled: the EcoSIM PK parameter "wind speed reference height [m]" (default 3 m, ATS `07f491d6` / EcoSIM `d11ae2cd`); standalone gets 3 m (`Z0G`).
 
 ## Layers
 | layer | dz [m] | depth to bottom [m] | initial theta [m3 m-3] |
 |---|---|---|---|
 | 1 | 0.0500 | 0.0500 | 0.47145 |
-| 2 | 0.0651 | 0.1151 | 0.47260 |
-| 3 | 0.0849 | 0.2000 | 0.47408 |
-| 4 | 0.1106 | 0.3106 | 0.47599 |
-| 5 | 0.1441 | 0.4547 | 0.47843 |
-| 6 | 0.1877 | 0.6424 | 0.48154 |
-| 7 | 0.2445 | 0.8869 | 0.48542 |
-| 8 | 0.3186 | 1.2055 | 0.49009 |
-| 9 | 0.4151 | 1.6206 | 0.49528 |
-| 10 | 0.5408 | 2.1614 | 0.49966 |
-| 11 | 0.7046 | 2.8661 | 0.50000 |
-| 12 | 0.9180 | 3.7841 | 0.50000 |
-| 13 | 1.1961 | 4.9802 | 0.50000 |
-| 14 | 1.5583 | 6.5385 | 0.50000 |
-| 15 | 2.0303 | 8.5687 | 0.50000 |
-| 16 | 2.6451 | 11.2139 | 0.50000 |
-| 17 | 3.4463 | 14.6601 | 0.50000 |
-| 18 | 4.4900 | 19.1501 | 0.50000 |
-| 19 | 5.8499 | 25.0000 | 0.50000 |
+| 2 | 0.0611 | 0.1111 | 0.47256 |
+| 3 | 0.0747 | 0.1859 | 0.47390 |
+| 4 | 0.0914 | 0.2772 | 0.47552 |
+| 5 | 0.1117 | 0.3889 | 0.47749 |
+| 6 | 0.1366 | 0.5255 | 0.47984 |
+| 7 | 0.1670 | 0.6924 | 0.48264 |
+| 8 | 0.2041 | 0.8965 | 0.48593 |
+| 9 | 0.2495 | 1.1461 | 0.48969 |
+| 10 | 0.3051 | 1.4511 | 0.49379 |
+| 11 | 0.3730 | 1.8241 | 0.49777 |
+| 12 | 0.4560 | 2.2801 | 0.50000 |
+| 13 | 0.5574 | 2.8375 | 0.50000 |
+| 14 | 0.6815 | 3.5190 | 0.50000 |
+| 15 | 0.8332 | 4.3522 | 0.50000 |
+| 16 | 1.0186 | 5.3709 | 0.50000 |
+| 17 | 1.2453 | 6.6162 | 0.50000 |
+| 18 | 1.5225 | 8.1387 | 0.50000 |
+| 19 | 1.8613 | 10.0000 | 0.50000 |

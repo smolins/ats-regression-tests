@@ -3,7 +3,7 @@
 
 From ecosim_prescribed_phenology.xml and the daymet forcing it uses, write:
   ecosim_prescribed_phenology_standalone_match.xml   ATS variant (13_ecosim/)
-  data/standalone_match/column_graded19.exo          its column mesh
+  data/column_variable_mesh_<depth>m.exo             its column mesh (variable_mesh.py)
   data/standalone_match/grid_match.nc                EcoSIM grid, site and soil
   data/standalone_match/clim_match.nc                EcoSIM hourly climate
   data/standalone_match/pft_match.nc                 EcoSIM PFT management
@@ -33,20 +33,27 @@ import numpy as np
 import netCDF4
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import variable_mesh  # noqa: E402  (layer construction, mesh writer, input conversion)
+
 OUT = os.path.join(HERE, "data", "standalone_match")
 ATS_INPUT = os.path.join(HERE, "ecosim_prescribed_phenology.xml")
 ATS_VARIANT = os.path.join(HERE, "ecosim_prescribed_phenology_standalone_match.xml")
 # hourly forcing with site/calendar datasets, from tools/utils/daymet_to_ats_ecosim.py;
 # the ATS input reads its forcing and site/calendar from the same file
 FORCING = os.path.join(HERE, "data", "daymet_TaylorRiverCO_hourly.h5")
-PFT_PARAMETERS = os.path.join(HERE, "data", "ecosim_pftpar_20260303.nc")
+# PFT table, used by both runs (ATS "engine input file", standalone pft_file_in);
+# --pft-file changes it. 20261021 is the first choice: the current EcoSIM reader
+# needs variables (CANHT, STDENS, RSSA, ...) that 20260303 lacks.
+PFT_PARAMETERS = os.path.join(HERE, "data", "ecosim_pftpar_20261021.nc")
 
 # ---------------------------------------------------------------------------
-# column and run
+# column and run (column options can be changed with --depth/--nlayers/--dz-top)
 # ---------------------------------------------------------------------------
-NLAYERS = 19          # standalone EcoSIM: NL+1 must be <= JZ = 20 (Hour1Mod.F90:370)
-DEPTH = 25.0          # m, as the ATS test
-DZ_TOP = 0.05         # m, thickness of the top layer
+NLAYERS = variable_mesh.NLAYERS   # standalone EcoSIM: NL+1 must be <= JZ = 20 (Hour1Mod.F90:370)
+DEPTH = variable_mesh.DEPTH       # m; 10 m like the course and freeze-thaw columns (was 25 m,
+                                  # copied from ecosim_prescribed_phenology.xml; not an EcoSIM limit)
+DZ_TOP = variable_mesh.DZ_TOP     # m, thickness of the top layer
 with h5py.File(FORCING, "r") as _f:
     SITE = {k: float(_f[k][0]) for k in ("latitude [deg]", "solar noon [h]", "start year",
                                           "start day of year [0-364]", "start hour [h]")}
@@ -150,13 +157,15 @@ def ats_parameters(root):
 # soil and column
 # ---------------------------------------------------------------------------
 def layer_thicknesses():
-    lo, hi = 1.0, 2.0
-    for _ in range(200):
-        r = 0.5 * (lo + hi)
-        total = DZ_TOP * (r**NLAYERS - 1.0) / (r - 1.0)
-        lo, hi = (r, hi) if total < DEPTH else (lo, r)
-    dz = DZ_TOP * r**np.arange(NLAYERS)
-    return dz * DEPTH / dz.sum()
+    return variable_mesh.layer_thicknesses(DEPTH, NLAYERS, DZ_TOP)
+
+
+def pft_value(name):
+    """value of a PFT-table variable for PFT, read from PFT_PARAMETERS"""
+    with netCDF4.Dataset(PFT_PARAMETERS) as d:
+        raw = np.ma.filled(d.variables["pfts"][:], b"")
+        names = ["".join(c.decode() for c in row).strip() for row in raw]
+        return float(d.variables[name][names.index(PFT)])
 
 
 def vg_saturation(pc, p):
@@ -199,41 +208,14 @@ def soil(p, dz):
 # ---------------------------------------------------------------------------
 # outputs
 # ---------------------------------------------------------------------------
-def write_mesh(dz, path):
-    sys.path.append(os.path.join(os.environ["ATS_SRC_DIR"], "tools", "meshing", "meshing_ats"))
-    import meshing_ats
-    m2 = meshing_ats.Mesh2D.from_Transect(np.array([0.0, 1.0]), np.array([DEPTH, DEPTH]))
-    m3 = meshing_ats.Mesh3D.extruded_Mesh2D(m2, ["constant"] * NLAYERS, list(dz),
-                                            [1] * NLAYERS, [1001] * NLAYERS)
-    if os.path.exists(path):
-        os.remove(path)
-    m3.write_exodus(path)
-
-
 def write_ats_variant(tree, lai, sai, dz, mesh_rel):
     root = tree.getroot()
-    # mesh
-    dom = plist(root, "mesh", "domain")
-    for c in list(dom):
-        if c.get("name") in ("mesh type", "generate mesh parameters"):
-            dom.remove(c)
-    mt = ET.Element("Parameter", name="mesh type", type="string", value="read mesh file")
-    rm = ET.Element("ParameterList", name="read mesh file parameters", type="ParameterList")
-    ET.SubElement(rm, "Parameter", name="file", type="string", value=mesh_rel)
-    ET.SubElement(rm, "Parameter", name="format", type="string", value="Exodus II")
-    dom.insert(0, rm)
-    dom.insert(0, mt)
-    # regions
-    regions = plist(root, "regions")
-    sub = plist(regions, "subsurface domain")
-    for c in list(sub):
-        sub.remove(c)
-    ET.SubElement(sub, "ParameterList", name="region: all", type="ParameterList")
-    top = plist(regions, "top_cell_obs", "region: box")
-    param(top, "low coordinate").set("value", "{-10.0, -10.0, %.6f}" % (DEPTH - dz[0]))
-    param(top, "high coordinate").set("value", "{10.0, 10.0, %.6f}" % DEPTH)
+    # mesh and depth-dependent regions (surface plane, top cell observation)
+    variable_mesh.apply_variable_mesh(root, dz, mesh_rel)
     # EcoSIM PK
     eco = plist(root, "PKs", "EcoSIM for ATS")
+    param(eco, "engine input file").set(
+        "value", os.path.join("..", "data", os.path.basename(PFT_PARAMETERS)))
     # site and calendar: inherited from the input, read from the forcing file
     for name in ("starting year", "starting day of year [0-364]", "latitude [degrees]", "solar noon [h]"):
         assert plist(eco, name).find("Parameter[@name='file']") is not None, name
@@ -256,7 +238,8 @@ def write_ats_variant(tree, lai, sai, dz, mesh_rel):
             "value", "{0.0, 86400.0, -1.0}")
     header = (f"<!--\nATS-EcoSIM column matched to a standalone EcoSIM run. Generated by\n"
               f"make_standalone_match.py from ecosim_prescribed_phenology.xml; do not edit.\n"
-              f"{NLAYERS} graded layers over {DEPTH:g} m, standalone canopy LAI {lai:.6f} and\n"
+              f"Variable mesh: {NLAYERS} layers over {DEPTH:g} m, top {dz[0]:g} m; PFT table\n"
+              f"{os.path.basename(PFT_PARAMETERS)}; standalone canopy LAI {lai:.6f} and\n"
               f"SAI {sai:.6f}, start 1 January {YEAR}, EcoSIM partitions precipitation.\n"
               f"See data/standalone_match/README.md.\n-->\n\n")
     with open(ATS_VARIANT, "w") as f:
@@ -399,7 +382,7 @@ NAMELIST = """&regression_test
 &ecosim
 case_name          = 'standalone_match'
 do_regression_test = .false.
-pft_file_in        = '{rel}/../ecosim_pftpar_20260303.nc'
+pft_file_in        = '{rel}/../{pft_file}'
 grid_file_in       = '{rel}/grid_match.nc'
 pft_mgmt_in        = '{rel}/pft_match.nc'
 clm_hour_file_in   = '{rel}/clim_match.nc'
@@ -473,8 +456,9 @@ characters (`f90src/Utils/ncdio_pio.F90`).
 |---|---|
 | plant code | prescribed phenology (`ldo_sp_mode`), same EcoSIM path as the coupling |
 | plant type | `{PFT}` (PFT table row 1, ATS vegetation type 1; standalone `pft_type` + Koppen {KOPPEN}) |
-| canopy | LAI {lai:.6f}, SAI {sai:.6f} (standalone hard-coded values), height 17 m, root type 1, population 0.6 |
-| column | {NLAYERS} layers over {DEPTH:g} m, 1 m2, top layer {s['dz'][0]:.3f} m |
+| PFT table | `{os.path.basename(PFT_PARAMETERS)}` (ATS "engine input file" and standalone `pft_file_in`) |
+| canopy | LAI {lai:.6f}, SAI {sai:.6f} (standalone hard-coded values), live canopy height {pft_value('CANHT'):g} m (`CANHT` in the PFT table), population 0.6 |
+| column | variable mesh `{os.path.basename(MESH)}`: {NLAYERS} layers over {DEPTH:g} m, 1 m2, top layer {s['dz'][0]:.3f} m, growth {s['dz'][1] / s['dz'][0]:.4f} |
 | porosity | {p['porosity']:g}: EcoSIM bulk density {s['bulk_density']:.4f} Mg m-3 with its particle density {PARTICLE_DENSITY:g} (ATS rock density {p['rock_density']:g} kg m-3 is not matched) |
 | retention | FC = {s['fc']:.5f} at {p['psi_fc']:g} MPa, WP = {s['wp']:.5f} at {p['psi_wp']:g} MPa, from the ATS van Genuchten curve (alpha {p['vg_alpha']:g} Pa-1, n {p['vg_n']:g}, sr {p['sr']:g}) |
 | saturated conductivity | {s['ksat_mm_h']:.4f} mm h-1 = k rho g / mu, k = {p['permeability']:g} m2, mu at {p['T0']:g} K (ATS viscosity_water) |
@@ -490,7 +474,7 @@ characters (`f90src/Utils/ncdio_pio.F90`).
 - **Bottom heat boundary:** ATS fixes {p['T0']:g} K; EcoSIM applies a geothermal heat flux. Both start at {p['T0'] - 273.15:.2f} C (EcoSIM: mean annual temperature `ATCAG`, no initial ice).
 - **Thermal properties:** EcoSIM derives them from texture (a fixed loam here); ATS uses the three-phase wet/dry model.
 - **Hard-coded in the coupled path:** FC/WP water contents 0.5/0.25, root-uptake conductivity 0.000571, canopy water potential -2 MPa and canopy temperature reset each hour.
-- **Wind measurement height:** never set in the coupled path (0); standalone gets {WIND_HEIGHT:g} m.
+- **Wind measurement height:** coupled: the EcoSIM PK parameter "wind speed reference height [m]" (default 3 m, ATS `07f491d6` / EcoSIM `d11ae2cd`); standalone gets {WIND_HEIGHT:g} m (`Z0G`).
 
 ## Layers
 | layer | dz [m] | depth to bottom [m] | initial theta [m3 m-3] |
@@ -511,7 +495,19 @@ def check_file(path, expect):
 
 
 def main():
-    argparse.ArgumentParser(description=__doc__.split("\n")[0]).parse_args()
+    global DEPTH, NLAYERS, DZ_TOP, PFT_PARAMETERS, MESH
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--depth", type=float, default=DEPTH, help="column depth [m] (default %(default)g)")
+    ap.add_argument("--nlayers", type=int, default=NLAYERS, help="layers, <= 19 (default %(default)d)")
+    ap.add_argument("--dz-top", type=float, default=DZ_TOP, help="top layer [m] (default %(default)g)")
+    ap.add_argument("--pft-file", default=os.path.basename(PFT_PARAMETERS),
+                    help="PFT table in data/ (default %(default)s)")
+    a = ap.parse_args()
+    DEPTH, NLAYERS, DZ_TOP = a.depth, a.nlayers, a.dz_top
+    assert NLAYERS <= 19, "standalone EcoSIM: NL+1 must be <= JZ = 20"
+    PFT_PARAMETERS = os.path.join(HERE, "data", a.pft_file)
+    assert os.path.exists(PFT_PARAMETERS), PFT_PARAMETERS
+    MESH = os.path.join(HERE, "data", f"column_variable_mesh_{DEPTH:g}m.exo")
 
     os.makedirs(OUT, exist_ok=True)
     tree = read_xml(ATS_INPUT)
@@ -530,10 +526,9 @@ def main():
     print(f"canopy LAI {lai:.6f} SAI {sai:.6f}")
     print(f"initial theta {s['theta0'].min():.4f} .. {s['theta0'].max():.4f} ({s['theta0_source']})")
 
-    mesh = os.path.join(OUT, f"column_graded{NLAYERS}.exo")
-    write_mesh(dz, mesh)
+    variable_mesh.write_mesh(dz, MESH)
     write_ats_variant(read_xml(ATS_INPUT), lai, sai, dz,
-                      os.path.join("..", "data", "standalone_match", os.path.basename(mesh)))
+                      os.path.join("..", "data", os.path.basename(MESH)))
     write_grid(os.path.join(OUT, "grid_match.nc"), s, p)
     write_climate(os.path.join(OUT, "clim_match.nc"), p)
     write_pft(os.path.join(OUT, "pft_match.nc"))
@@ -541,7 +536,7 @@ def main():
                              "input_data", "fatm_hist_GHGs_1750-2023.nc"), OUT)
     rel = os.path.join("..", "data", "standalone_match")
     open(os.path.join(OUT, "standalone_match.namelist"), "w").write(
-        NAMELIST.format(rel=rel, year=YEAR, ndays=NDAYS))
+        NAMELIST.format(rel=rel, year=YEAR, ndays=NDAYS, pft_file=os.path.basename(PFT_PARAMETERS)))
     write_readme(os.path.join(OUT, "README.md"), p, s, lai, sai)
 
     check_file(os.path.join(OUT, "grid_match.nc"),
@@ -549,6 +544,7 @@ def main():
     check_file(os.path.join(OUT, "clim_match.nc"),
                {"TMPH": (-60, 50), "SRADH": (0, 1400), "DWPTH": (0, 7), "RAINH": (0, 100),
                 "WINDH": (0, 50)})
+    print("wrote", MESH)
     print("wrote", ATS_VARIANT)
     for f in sorted(os.listdir(OUT)):
         print("wrote", os.path.join(OUT, f))
