@@ -143,6 +143,8 @@ Only the mesh and the depth-dependent regions differ from the original.
       <Parameter name="PKs order" type="Array(string)" value="{permafrost surface and subsurface, EcoSIM for ATS}" />
     </ParameterList>
     <ParameterList name="EcoSIM for ATS" type="ParameterList">
+      <!-- explicit coupling on purpose: keeps the explicit EcoSIM surface energy coupling covered (stable on this 5 cm top cell) -->
+      <Parameter name="linearized surface energy source" type="bool" value="false" />
       <Parameter name="PK type" type="string" value="EcoSIM for ATS" />
       <Parameter name="engine" type="string" value="EcoSIM" />
       <Parameter name="engine input file" type="string" value="Null" />
