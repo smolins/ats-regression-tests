@@ -469,10 +469,6 @@ EcoSIM prescribed-phenology plant water questions in the PR review are open.
         </ParameterList>
       </ParameterList>
       <!-- ECOSIM -->
-      <ParameterList name="surface-energy_source_new" type="ParameterList">
-        <Parameter name="evaluator type" type="string" value="additive evaluator"/>
-        <Parameter name="dependencies" type="Array(string)" value="{surface-total_energy_source, surface-ecosim_source}"/>
-      </ParameterList>
       <ParameterList name="surface-water_source_new" type="ParameterList">
         <Parameter name="evaluator type" type="string" value="additive evaluator"/>
         <Parameter name="dependencies" type="Array(string)" value="{surface-water_source, surface-ecosim_water_source}"/>
