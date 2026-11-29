@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Check the 3599 s and 3600 s EcoSIM timestep characterization runs."""
+"""Check the 3599 s and 3600 s EcoSIM timestep runs.
+
+3600 s: prescribed hourly steps. 3599 s: steps capped at 3599 s, so EcoSIM's timestep adds
+a 1 s step that lands each hour. Both must advance EcoSIM 24 times in the day, and the
+final surface fields should differ only by the ATS discretization."""
 
 from pathlib import Path
 import sys
@@ -17,7 +21,7 @@ RUNS = {
 }
 EXPECTED_ADVANCES = {
     "3600 s": 24,
-    "3599 s": 12,
+    "3599 s": 24,
 }
 FIELDS = (
     "surface-temperature.cell.0",

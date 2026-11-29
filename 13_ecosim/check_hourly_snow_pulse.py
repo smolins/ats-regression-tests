@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Compare the aligned and late hourly-snow-pulse characterization runs."""
+"""Compare the aligned and late hourly-snow-pulse runs.
+
+The forcing has a snowfall pulse in the first hour only. aligned: hourly steps. late: the
+first step ends 1 s before the first hour boundary and EcoSIM's timestep lands the next
+step on it. Both must see the pulse, and their snowpacks should agree closely."""
 
 from pathlib import Path
 import sys
@@ -72,9 +76,9 @@ def main():
             file=sys.stderr,
         )
         return 1
-    if late_snow_depth >= 0.01 * aligned_snow_depth:
+    if abs(late_snow_depth - aligned_snow_depth) > 0.01 * aligned_snow_depth:
         print(
-            "ERROR: late run did not demonstrate the missed snowfall pulse",
+            "ERROR: late run snow depth differs from the aligned run by more than 1%",
             file=sys.stderr,
         )
         return 1

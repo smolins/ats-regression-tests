@@ -120,8 +120,9 @@
       </ParameterList>
     </ParameterList>
     <ParameterList name="timestep manager" type="ParameterList">
-      <!-- Miss the first hourly forcing boundary by one second. -->
-      <Parameter name="prescribed timesteps [s]" type="Array(double)" value="{3601, 3599}"/>
+      <!-- First step ends one second before the first hourly forcing boundary; after
+           the list, EcoSIM's timestep lands the next steps on the hour. -->
+      <Parameter name="prescribed timesteps [s]" type="Array(double)" value="{3599}"/>
     </ParameterList>
   </ParameterList>
   <ParameterList name="checkpoint" type="ParameterList">

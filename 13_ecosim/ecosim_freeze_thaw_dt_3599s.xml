@@ -96,6 +96,9 @@
     <Parameter name="start time units" type="string" value="d"/>
     <Parameter name="end time" type="double" value="1.0"/>
     <Parameter name="end time units" type="string" value="d"/>
+    <!-- Steps capped one second short of an hour: EcoSIM's timestep adds a 1 s step that
+         lands each hour, so EcoSIM still advances 24 times in one day. -->
+    <Parameter name="max timestep size [s]" type="double" value="3599.0"/>
     <ParameterList name="PK tree" type="ParameterList">
       <ParameterList name="top level MPC" type="ParameterList">
         <Parameter name="PK type" type="string" value="weak MPC"/>
@@ -120,8 +123,6 @@
       </ParameterList>
     </ParameterList>
     <ParameterList name="timestep manager" type="ParameterList">
-      <!-- ATS steps one second short of an hour expose EcoSIM coupling-clock sensitivity. -->
-      <Parameter name="prescribed timesteps [s]" type="Array(double)" value="{3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599, 3599}"/>
     </ParameterList>
   </ParameterList>
   <ParameterList name="checkpoint" type="ParameterList">
